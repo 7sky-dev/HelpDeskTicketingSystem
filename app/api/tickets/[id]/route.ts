@@ -3,6 +3,8 @@ import { tickets, messages, users } from "@/lib/db";
 import { getUserWithFreshRole, roleOf } from "@/lib/auth-server";
 import { recordAuditEvent } from "@/lib/audit-log";
 import { broadcastEvent } from "@/app/api/events/route";
+import { internalHeaders } from "@/lib/internal-auth";
+import { isText, PRIORITIES, STATUSES } from "@/lib/validation";
 
 export async function PUT(
   request: Request,
@@ -18,6 +20,15 @@ export async function PUT(
     const { status, priority, assignedTo, assignedUserId } = body;
 
     if (!id) return NextResponse.json({ message: "Ticket ID required." }, { status: 400 });
+
+    if (
+      (status !== undefined && !STATUSES.includes(status)) ||
+      (priority !== undefined && !PRIORITIES.includes(priority)) ||
+      (assignedTo !== undefined && assignedTo !== null && !isText(assignedTo)) ||
+      (assignedUserId !== undefined && assignedUserId !== null && !Number.isInteger(assignedUserId))
+    ) {
+      return NextResponse.json({ message: "Invalid field value." }, { status: 400 });
+    }
 
     const ticket = await tickets.findOne(
       { _id: Number(id) },
@@ -46,7 +57,7 @@ export async function PUT(
     if (status) updates.status = status;
     if (priority) updates.priority = priority;
     if (assignedTo !== undefined) updates.assigned_to = assignedTo;
-    if (assignedUserId !== undefined) updates.assigned_user_id = assignedUserId ? Number(assignedUserId) : null;
+    if (assignedUserId !== undefined) updates.assigned_user_id = assignedUserId;
 
     if (Object.keys(updates).length === 0) return NextResponse.json({ message: "No update fields provided." }, { status: 400 });
 
@@ -54,7 +65,7 @@ export async function PUT(
     await tickets.updateOne({ _id: Number(id) }, { $set: updates });
 
     await recordAuditEvent(Number(id), user.id, user.fullName, "TICKET_UPDATED", `Updated status=${status || 'unchanged'}, priority=${priority || 'unchanged'}`);
-    broadcastEvent("ticket_updated", { ticketId: Number(id), status, priority });
+    broadcastEvent("ticket_updated", Number(id));
 
     if (status === "RESOLVED") {
       const t = await tickets.findOne(
@@ -70,7 +81,7 @@ export async function PUT(
         const botPort = process.env.BOT_PORT || "3001";
         fetch(`http://localhost:${botPort}/bot/resolve-ticket`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: internalHeaders(),
           body: JSON.stringify({
             channelId: t.discord_channel_id || null,
             chatId: t.telegram_chat_id || null,
@@ -118,7 +129,7 @@ export async function DELETE(
     if (result.deletedCount === 0) return NextResponse.json({ message: "Ticket not found." }, { status: 404 });
 
     await recordAuditEvent(Number(id), user.id, user.fullName, "TICKET_DELETED", `Deleted ticket #${id}`);
-    broadcastEvent("ticket_deleted", { ticketId: Number(id) });
+    broadcastEvent("ticket_deleted", Number(id));
 
     if (ticket) {
       const botPort = process.env.BOT_PORT || "3001";
@@ -126,7 +137,7 @@ export async function DELETE(
       try {
         await fetch(`http://localhost:${botPort}/bot/delete-ticket-channel`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: internalHeaders(),
           body: JSON.stringify({
             channelId: ticket.discord_channel_id || null,
             chatId: ticket.telegram_chat_id || null,

@@ -1,13 +1,14 @@
 import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { users } from "@/lib/db";
-import { signToken, ServerUserSession } from "@/lib/auth-server";
+import { isText } from "@/lib/validation";
+import { roleOf, signToken, ServerUserSession } from "@/lib/auth-server";
 
 export async function POST(request: Request) {
   try {
     const { email, password } = await request.json().catch(() => ({}));
 
-    if (!email || !password) {
+    if (!isText(email) || !isText(password)) {
       return NextResponse.json({ message: "Email and password required." }, { status: 400 });
     }
 
@@ -25,7 +26,7 @@ export async function POST(request: Request) {
       id: user.id,
       fullName: user.full_name,
       email: user.email,
-      role: (user.role || "MODERATOR").toUpperCase() as "USER" | "MODERATOR" | "ADMIN",
+      role: roleOf(user),
     };
 
     const token = signToken(userPayload);

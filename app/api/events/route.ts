@@ -1,5 +1,8 @@
 // ponytail: Global in-memory SSE subscriber set -> upgrade to Redis Pub/Sub if deploying to multi-instance cluster
 
+import { getUserWithFreshRole } from "@/lib/auth-server";
+import { HEADER, isInternalToken } from "@/lib/internal-auth";
+
 type Controller = ReadableStreamDefaultController<Uint8Array>;
 
 declare global {
@@ -12,9 +15,13 @@ if (!globalThis.__sseClients) {
 
 const clients = globalThis.__sseClients;
 
-export function broadcastEvent(event: string, data: any) {
+const EVENTS = ["ticket_created", "ticket_claimed", "ticket_updated", "ticket_deleted", "message_added", "audit_log"];
+
+// Every open dashboard receives every event, whatever its role, so send only the ticket id.
+// Clients then refetch through the REST routes, which check permissions.
+export function broadcastEvent(event: string, ticketId: number | null) {
   const encoder = new TextEncoder();
-  const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  const payload = `event: ${event}\ndata: ${JSON.stringify({ ticketId })}\n\n`;
   const bytes = encoder.encode(payload);
 
   for (const client of clients) {
@@ -27,7 +34,10 @@ export function broadcastEvent(event: string, data: any) {
 }
 
 // GET /api/events - Connect SSE stream
-export async function GET() {
+export async function GET(request: Request) {
+  const user = await getUserWithFreshRole(request);
+  if (!user) return Response.json({ message: "Unauthorized." }, { status: 401 });
+
   const encoder = new TextEncoder();
   let controllerRef: Controller;
 
@@ -51,16 +61,17 @@ export async function GET() {
   });
 }
 
-// POST /api/events - Trigger event broadcast from external processes (e.g., Discord/Telegram bot)
+// POST /api/events - Trigger event broadcast from the bot daemon only
 export async function POST(request: Request) {
-  try {
-    const body = await request.json().catch(() => ({}));
-    const { event, data } = body;
-    if (event) {
-      broadcastEvent(event, data || {});
-    }
-    return new Response(JSON.stringify({ success: true }), { status: 200 });
-  } catch {
-    return new Response(JSON.stringify({ error: "Invalid payload" }), { status: 400 });
+  if (!isInternalToken(request.headers.get(HEADER))) {
+    return Response.json({ message: "Unauthorized." }, { status: 401 });
   }
+
+  const body = await request.json().catch(() => null);
+  if (!EVENTS.includes(body?.event) || !Number.isInteger(body?.ticketId)) {
+    return Response.json({ message: "Invalid payload." }, { status: 400 });
+  }
+
+  broadcastEvent(body.event, body.ticketId);
+  return Response.json({ success: true });
 }

@@ -3,6 +3,7 @@ import { tickets, users, messages, insertDoc } from "@/lib/db";
 import { getUserWithFreshRole } from "@/lib/auth-server";
 import { recordAuditEvent } from "@/lib/audit-log";
 import { broadcastEvent } from "@/app/api/events/route";
+import { internalHeaders } from "@/lib/internal-auth";
 
 export async function POST(
   request: Request,
@@ -45,7 +46,7 @@ export async function POST(
     });
 
     await recordAuditEvent(Number(id), user.id, user.fullName, "TICKET_CLAIMED", `Claimed ticket #${id}`);
-    broadcastEvent("ticket_claimed", { ticketId: Number(id), claimedBy: user.fullName });
+    broadcastEvent("ticket_claimed", Number(id));
 
     try {
       const ticket = await tickets.findOne(
@@ -57,7 +58,7 @@ export async function POST(
         const botPort = process.env.BOT_PORT || "3001";
         fetch(`http://localhost:${botPort}/bot/claim-ticket`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: internalHeaders(),
           body: JSON.stringify({
             channelId: ticket.discord_channel_id || null,
             chatId: ticket.telegram_chat_id || null,

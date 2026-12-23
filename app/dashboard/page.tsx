@@ -403,15 +403,19 @@ export default function DashboardPage() {
       "Data Utworzenia",
     ];
 
+    // Customers write these fields, so stop spreadsheets from running them as formulas.
+    const cell = (value?: string | null) =>
+      `"${(value || "").replace(/^(?=[=+\-@\t\r])/, "'").replace(/"/g, '""')}"`;
+
     const rows = tickets.map((t) => [
       t.ticket_number,
-      `"${(t.title || "").replace(/"/g, '""')}"`,
-      `"${(t.customer_name || "").replace(/"/g, '""')}"`,
-      `"${(t.customer_email || "").replace(/"/g, '""')}"`,
+      cell(t.title),
+      cell(t.customer_name),
+      cell(t.customer_email),
       t.status,
       t.priority,
-      `"${(t.category || "").replace(/"/g, '""')}"`,
-      `"${(t.assigned_to || "").replace(/"/g, '""')}"`,
+      cell(t.category),
+      cell(t.assigned_to),
       `"${new Date(t.created_at).toLocaleString("pl-PL")}"`,
     ]);
 

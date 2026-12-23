@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { users, insertDoc } from "@/lib/db";
 import { signToken, ServerUserSession } from "@/lib/auth-server";
+import { isText } from "@/lib/validation";
 
 export async function POST(request: Request) {
   try {
@@ -12,7 +13,7 @@ export async function POST(request: Request) {
     // so public registration can never be used to escalate privileges.
     const safeRole = "USER" as const;
 
-    if (!fullName || !email || !password) {
+    if (!isText(fullName) || !isText(email) || !isText(password)) {
       return NextResponse.json({ message: "All fields required." }, { status: 400 });
     }
 

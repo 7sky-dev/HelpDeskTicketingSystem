@@ -28,7 +28,7 @@ export interface ServerUserSession {
 
 export type RoleName = "USER" | "MODERATOR" | "ADMIN";
 
-export function roleOf(user: ServerUserSession | null | undefined): RoleName {
+export function roleOf(user: { role?: string } | null | undefined): RoleName {
   const role = String(user?.role || "").toUpperCase();
   return role === "ADMIN" || role === "MODERATOR" ? role : "USER";
 }
@@ -42,8 +42,10 @@ export function isStaff(user: ServerUserSession | null | undefined): boolean {
   return roleOf(user) === "ADMIN" || roleOf(user) === "MODERATOR";
 }
 
+const TOKEN_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000; // same as the cookie maxAge
+
 export function signToken(payload: ServerUserSession): string {
-  const data = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const data = Buffer.from(JSON.stringify({ ...payload, exp: Date.now() + TOKEN_LIFETIME_MS })).toString("base64url");
   const hmac = crypto.createHmac("sha256", getSecret()).update(data).digest("base64url");
   return `${data}.${hmac}`;
 }
@@ -62,7 +64,8 @@ export function verifyToken(token: string): ServerUserSession | null {
     if (hmacBuffer.length !== expectedBuffer.length) return null;
     if (!crypto.timingSafeEqual(hmacBuffer, expectedBuffer)) return null;
 
-    return JSON.parse(Buffer.from(data, "base64url").toString("utf-8"));
+    const session = JSON.parse(Buffer.from(data, "base64url").toString("utf-8"));
+    return typeof session.exp === "number" && session.exp > Date.now() ? session : null;
   } catch {
     return null;
   }
@@ -79,28 +82,22 @@ export function getAuthUser(request: Request): ServerUserSession | null {
   return verifyToken(decodeURIComponent(rawToken));
 }
 
-// Resolve the user from the token, then overlay the CURRENT role/name from MongoDB so
-// the UI always reflects the live database instead of a stale signed-token snapshot.
+// The token only identifies the user. Role and name always come from MongoDB, so a deleted
+// or demoted account loses access at once. A database error throws instead of trusting the token.
 export async function getUserWithFreshRole(request: Request): Promise<ServerUserSession | null> {
   const session = getAuthUser(request);
   if (!session) return null;
 
-  try {
-    const row = await users.findOne(
-      { _id: session.id },
-      { projection: { full_name: 1, email: 1, role: 1 } }
-    );
-    if (row) {
-      return {
-        id: session.id,
-        fullName: row.full_name || session.fullName,
-        email: row.email || session.email,
-        role: String(row.role || session.role || "USER").toUpperCase() as ServerUserSession["role"],
-      };
-    }
-  } catch (err) {
-    console.error("Failed to load fresh user role from DB:", err);
-  }
+  const row = await users.findOne(
+    { _id: session.id },
+    { projection: { full_name: 1, email: 1, role: 1 } }
+  );
+  if (!row) return null;
 
-  return session;
+  return {
+    id: session.id,
+    fullName: row.full_name || session.fullName,
+    email: row.email || session.email,
+    role: roleOf(row),
+  };
 }

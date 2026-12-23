@@ -3,6 +3,8 @@ import { tickets, messages, insertDoc } from "@/lib/db";
 import { getUserWithFreshRole, isStaff, roleOf } from "@/lib/auth-server";
 import { recordAuditEvent } from "@/lib/audit-log";
 import { broadcastEvent } from "@/app/api/events/route";
+import { internalHeaders } from "@/lib/internal-auth";
+import { isText } from "@/lib/validation";
 
 function canViewTicket(ticket: { assigned_user_id?: number | null; assigned_to?: string | null }, user: { id: number }) {
   if (!ticket) return false;
@@ -59,7 +61,7 @@ export async function POST(
     const senderName = user.fullName;
     const senderRole = user.role.toLowerCase();
 
-    if (!message || !senderName) {
+    if (!isText(message) || !senderName) {
       return NextResponse.json({ message: "Message content and author name required." }, { status: 400 });
     }
 
@@ -101,14 +103,14 @@ export async function POST(
       message.slice(0, 100)
     );
 
-    broadcastEvent("message_added", { ticketId: Number(id), authorName: senderName, message });
+    broadcastEvent("message_added", Number(id));
 
     if (!isInternal && (ticket.discord_channel_id || ticket.telegram_chat_id)) {
       const botPort = process.env.BOT_PORT || "3001";
       try {
         await fetch(`http://localhost:${botPort}/bot/send-message`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: internalHeaders(),
           body: JSON.stringify({
             channelId: ticket.discord_channel_id || null,
             chatId: ticket.telegram_chat_id || null,

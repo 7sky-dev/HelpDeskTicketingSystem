@@ -252,7 +252,7 @@ No webhook or public domain is required; the bot uses long polling.
 
 | Variable | Required | Default | Description |
 | --- | :---: | --- | --- |
-| `SESSION_SECRET` | ✅ | — | 32+ char secret for signing session cookies. |
+| `SESSION_SECRET` | ✅ | — | 32+ char secret for signing session cookies and authenticating the bot bridge. |
 | `MONGODB_URI` | | `mongodb://localhost/helpdesk_db` | Full connection string. Overrides `DB_HOST`/`DB_NAME`. |
 | `DB_HOST` | | `localhost` | Mongo host used when `MONGODB_URI` is unset. |
 | `DB_NAME` | | `helpdesk_db` | Mongo database used when `MONGODB_URI` is unset. |
@@ -271,7 +271,7 @@ No webhook or public domain is required; the bot uses long polling.
 | `npm run build` | Create a production build. |
 | `npm start` | Run the production server. |
 | `npm run seed` | Seed demo users and sample tickets. |
-| `npm run smoke` | Run 27 end-to-end checks against a running app + MongoDB. |
+| `npm run smoke` | Run 40 end-to-end checks against a running app + MongoDB. |
 | `npm run lint` | Run ESLint. |
 
 ---
@@ -328,6 +328,10 @@ HelpDeskTicketingSystem/
 - Never commit `.env` / `.env.local` — they are gitignored.
 - Always set a strong, unique `SESSION_SECRET`; rotating it invalidates existing sessions.
 - Passwords are hashed with bcrypt (cost 12) and never returned by the API.
+- `/api/events` requires a session and sends only ticket ids; clients load details through the
+  permission-checked routes.
+- The web app and the bot daemon authenticate each other with a token derived from
+  `SESSION_SECRET`. The bot bridge listens on `127.0.0.1` only.
 
 ---
 
