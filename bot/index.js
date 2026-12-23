@@ -23,13 +23,16 @@ const http = require("http");
 require("dotenv").config({ path: ".env.local" });
 require("dotenv").config();
 const { db: mongoDb, tickets, messages, insertDoc } = require("../lib/mongo");
+const { HEADER, internalHeaders, isInternalToken } = require("../lib/internal-auth");
 
-async function notifySSE(event, data = {}) {
+internalHeaders(); // fail at startup, not on the first request, when SESSION_SECRET is missing
+
+async function notifySSE(event, ticketId) {
   try {
     await fetch("http://localhost:3000/api/events", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ event, data }),
+      headers: internalHeaders(),
+      body: JSON.stringify({ event, ticketId }),
     });
   } catch {}
 }
@@ -218,7 +221,7 @@ client.on("interactionCreate", async (interaction) => {
         is_internal: 0,
       });
 
-      notifySSE("ticket_created", { ticketId, ticketNumber });
+      notifySSE("ticket_created", ticketId);
 
       const welcomeEmbed = new EmbedBuilder()
         .setTitle(`🎫 Ticket #${ticketNumber} — ${ticketTitle}`)
@@ -310,7 +313,7 @@ client.on("messageCreate", async (message) => {
       discord_message_id: message.id,
     });
 
-    notifySSE("message_added", { ticketId: ticket.id, authorName: message.author.username, message: message.content });
+    notifySSE("message_added", ticket.id);
   } catch (err) {
     console.error("Discord sync error:", err);
   }
@@ -329,18 +332,14 @@ function readJson(req) {
 const BOT_PORT = Number(process.env.BOT_PORT) || 3001;
 
 const server = http.createServer(async (req, res) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
-
-  if (req.method === "OPTIONS") {
-    res.writeHead(204);
-    return res.end();
-  }
-
   if (req.method !== "POST") {
     res.writeHead(404, { "Content-Type": "application/json" });
     return res.end(JSON.stringify({ error: "Not found" }));
+  }
+
+  if (!isInternalToken(req.headers[HEADER])) {
+    res.writeHead(401, { "Content-Type": "application/json" });
+    return res.end(JSON.stringify({ error: "Unauthorized" }));
   }
 
   const payload = await readJson(req);
@@ -355,7 +354,7 @@ const server = http.createServer(async (req, res) => {
 
       if (channelId) {
         const channel = await client.channels.fetch(channelId).catch(() => null);
-        if (channel) await channel.send(`**${authorName || "Staff"}**: ${message}`);
+        if (channel) await channel.send({ content: `**${authorName || "Staff"}**: ${message}`, allowedMentions: { parse: [] } });
       }
 
       if (chatId && process.env.TELEGRAM_BOT_TOKEN) {
@@ -374,7 +373,7 @@ const server = http.createServer(async (req, res) => {
       const { channelId, chatId, userName } = payload;
       if (channelId) {
         const channel = await client.channels.fetch(channelId).catch(() => null);
-        if (channel) await channel.send(`Ticket has been claimed by **${userName || "a Moderator"}**.`);
+        if (channel) await channel.send({ content: `Ticket has been claimed by **${userName || "a Moderator"}**.`, allowedMentions: { parse: [] } });
       }
       if (chatId && process.env.TELEGRAM_BOT_TOKEN) {
         await fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
@@ -392,7 +391,7 @@ const server = http.createServer(async (req, res) => {
       if (channelId) {
         const channel = await client.channels.fetch(channelId).catch(() => null);
         if (channel) {
-          await channel.send(`Ticket **${ticketNumber || ""}** resolved by **${resolvedBy || "Moderator"}**.`);
+          await channel.send({ content: `Ticket **${ticketNumber || ""}** resolved by **${resolvedBy || "Moderator"}**.`, allowedMentions: { parse: [] } });
           await channel.permissionOverwrites.edit(channel.guild.roles.everyone.id, { SendMessages: false });
           const hideBtn = new ButtonBuilder().setCustomId("hide_channel_btn").setLabel("Hide Channel").setEmoji("🙈").setStyle(ButtonStyle.Secondary);
           await channel.send({ content: "React with 🙈 or click below to hide this channel.", components: [new ActionRowBuilder().addComponents(hideBtn)] });
@@ -434,7 +433,7 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(BOT_PORT, () => console.log(`🌐 Bot HTTP Bridge active at http://localhost:${BOT_PORT}`));
+server.listen(BOT_PORT, "127.0.0.1", () => console.log(`🌐 Bot HTTP Bridge active at http://localhost:${BOT_PORT}`));
 
 if (process.env.DISCORD_BOT_TOKEN) {
   client.login(process.env.DISCORD_BOT_TOKEN);

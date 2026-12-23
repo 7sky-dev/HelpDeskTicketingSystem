@@ -18,7 +18,7 @@ export async function recordAuditEvent(
     });
 
     // Broadcast SSE real-time event
-    broadcastEvent("audit_log", { ticketId, actorName, action, details, timestamp: new Date() });
+    broadcastEvent("audit_log", ticketId);
   } catch (e) {
     console.error("Audit log error:", e);
   }

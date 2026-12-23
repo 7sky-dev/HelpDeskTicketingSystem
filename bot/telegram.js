@@ -3,13 +3,14 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 const TELEGRAM_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const { tickets, messages, insertDoc } = require("../lib/mongo");
+const { internalHeaders } = require("../lib/internal-auth");
 
-async function notifySSE(event, data = {}) {
+async function notifySSE(event, ticketId) {
   try {
     await fetch("http://localhost:3000/api/events", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ event, data }),
+      headers: internalHeaders(),
+      body: JSON.stringify({ event, ticketId }),
     });
   } catch {}
 }
@@ -77,7 +78,7 @@ async function handleTelegramMessage(msg) {
   if (lowerText === "/close" || lowerText.startsWith("/close@")) {
     if (activeTicket) {
       await tickets.updateOne({ _id: activeTicket.id }, { $set: { status: "CLOSED", updated_at: new Date() } });
-      notifySSE("ticket_updated", { ticketId: activeTicket.id, status: "CLOSED" });
+      notifySSE("ticket_updated", activeTicket.id);
       return telegramFetch("sendMessage", {
         chat_id: chatId,
         text: `🔒 Ticket *#${activeTicket.ticket_number}* has been closed. Thank you!`,
@@ -96,7 +97,7 @@ async function handleTelegramMessage(msg) {
       message: text,
       is_internal: 0,
     });
-    notifySSE("message_added", { ticketId: activeTicket.id, authorName: userName, message: text });
+    notifySSE("message_added", activeTicket.id);
     return;
   }
 
@@ -156,7 +157,7 @@ async function handleTelegramMessage(msg) {
     is_internal: 0,
   });
 
-  notifySSE("ticket_created", { ticketId, ticketNumber });
+  notifySSE("ticket_created", ticketId);
 
   await telegramFetch("sendMessage", {
     chat_id: chatId,

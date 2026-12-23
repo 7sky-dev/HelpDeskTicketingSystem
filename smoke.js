@@ -99,6 +99,45 @@ async function main() {
   check("audit logs recorded", ["TICKET_CREATED", "TICKET_CLAIMED", "MESSAGE_SENT", "TICKET_UPDATED"].every((a) => actions.includes(a)), JSON.stringify(actions));
   check("audit logs sorted newest first", new Date(logs.json.auditLogs[0].created_at) >= new Date(logs.json.auditLogs.at(-1).created_at));
 
+  // access control
+  const user = await api("/api/auth/login", { method: "POST", body: { email: "user@helpdesk.com", password: "password123" } });
+  check("events stream needs a session", (await api("/api/events")).status === 401);
+  const forged = { event: "message_added", ticketId: tid };
+  check("anonymous event rejected", (await api("/api/events", { method: "POST", body: forged })).status === 401);
+  check("event from a logged-in admin rejected", (await api("/api/events", { method: "POST", cookie, body: forged })).status === 401);
+
+  const stream = await fetch(BASE + "/api/events", { headers: { cookie: user.cookie } });
+  const reader = stream.body.getReader();
+  await api(`/api/tickets/${tid}/responses`, { method: "POST", cookie, body: { message: "top secret note", isInternal: true } });
+  let received = "";
+  const timeout = setTimeout(() => reader.cancel(), 5000);
+  while (!received.includes("message_added")) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    received += Buffer.from(value).toString();
+  }
+  clearTimeout(timeout);
+  await reader.cancel();
+  check("events carry the ticket id but no message text", received.includes(`message_added\ndata: {"ticketId":${tid}}`) && !received.includes("top secret"), received);
+
+  const planted = await api("/api/tickets", {
+    method: "POST",
+    cookie: user.cookie,
+    body: { title: "Planted", description: "d", customerName: "C", customerEmail: "c@x.com", discordChannelId: "999", discordUserId: "999", assignedTo: "User Ula", assignedUserId: user.json.user.id },
+  });
+  const stored = (await api("/api/tickets", { cookie })).json.tickets.find((t) => t.id === planted.json.ticketId);
+  check("client cannot set channel or assignee", stored?.discord_channel_id === null && stored?.discord_user_id === null && stored?.assigned_user_id === null, JSON.stringify(stored));
+  await api(`/api/tickets/${planted.json.ticketId}`, { method: "DELETE", cookie });
+
+  check("unknown status rejected", (await api(`/api/tickets/${tid}`, { method: "PUT", cookie, body: { status: "HACKED" } })).status === 400);
+  check("non-text title rejected", (await api("/api/tickets", { method: "POST", cookie, body: { title: { a: 1 }, description: "d", customerName: "C", customerEmail: "c@x.com" } })).status === 400);
+  check("non-text message rejected", (await api(`/api/tickets/${tid}/responses`, { method: "POST", cookie, body: { message: { a: 1 } } })).status === 400);
+  check("user cannot read analytics", (await api("/api/analytics", { cookie: user.cookie })).status === 403);
+
+  const bridge = await fetch(`http://127.0.0.1:${process.env.BOT_PORT || 3001}/bot/send-message`, { method: "POST", body: "{}" }).catch(() => null);
+  if (bridge) check("bot bridge rejects unauthenticated calls", bridge.status === 401);
+  else console.log("- bot bridge not running, check skipped");
+
   // delete (admin only)
   const del = await api(`/api/tickets/${tid}`, { method: "DELETE", cookie });
   check("delete", del.status === 200, JSON.stringify(del.json));
